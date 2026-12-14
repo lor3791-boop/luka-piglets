@@ -1,5 +1,5 @@
 // 사료 주문 화면 캐시: 네트워크 우선, 안 되면 캐시 (신호 약한 농장에서도 화면은 열리게)
-const SHELL = 'saryo-shell-v1';
+const SHELL = 'saryo-shell-v2';
 const FILES = ['./', './index.html', './admin.html', './style.css', './common.js', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

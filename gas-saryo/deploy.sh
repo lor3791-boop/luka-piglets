@@ -8,7 +8,10 @@ MSG="${1:?바뀐 내용을 한 줄로 적어 주세요}"
 CLASP="npx -y @google/clasp@3"
 
 if [ ! -f .clasp.json ]; then
+  # create 가 appsscript.json 을 기본값으로 덮어써서 미리 보관했다가 되돌림
+  cp appsscript.json /tmp/saryo_manifest.json
   $CLASP create --type standalone --title "사료주문 서버" --rootDir .
+  cp /tmp/saryo_manifest.json appsscript.json
 fi
 $CLASP push -f
 
