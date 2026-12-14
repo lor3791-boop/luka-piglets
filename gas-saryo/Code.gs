@@ -29,6 +29,15 @@ function md_(d) { if (!d) return ''; d = new Date(d); return fmt_(d, 'M/d') + '(
 function day_(d) { return d instanceof Date ? fmt_(d, 'yyyy-MM-dd') : String(d || '').slice(0, 10); }
 function rand_(n) { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; for (let i = 0; i < n; i++) s += a[Math.floor(Math.random() * a.length)]; return s; }
 
+// 장부 '로그' 탭에 남김 (최근 500줄 유지)
+function log_(what, detail) {
+  try {
+    const sh = tab_(ledger_(), '로그', ['시각', '구분', '내용']);
+    sh.appendRow([new Date(), what, String(detail).slice(0, 500)]);
+    if (sh.getLastRow() > 600) sh.deleteRows(2, 100);
+  } catch (e) {}
+}
+
 // ───────── 처음 설정 ─────────
 function 설정_처음() {
   if (!prop_('BASE_ID')) setProp_('BASE_ID', BASE_ID_DEFAULT);
@@ -265,19 +274,25 @@ function 텔레그램_확인() {
   try {
     const off = Number(prop_('TG_OFFSET') || 0);
     const res = tg_('getUpdates', { offset: off, timeout: 0, allowed_updates: ['callback_query', 'message'] });
+    if (!res.ok) log_('텔레그램 오류', JSON.stringify(res).slice(0, 300));
+    setProp_('LAST_POLL', fmt_(new Date(), 'yyyy-MM-dd HH:mm:ss'));
     (res.result || []).forEach(u => {
       setProp_('TG_OFFSET', u.update_id + 1);
       const q = u.callback_query;
       if (!q || String(q.message && q.message.chat.id) !== prop_('TG_CHAT_ID')) return;
       const [k, id] = String(q.data || '').split(':');
       const act = { ap: 'approve', ho: 'hold', dn: 'done' }[k];
-      const r = act ? act_(id, act, '텔레그램') : { ok: false, err: '알 수 없는 버튼' };
+      let r;
+      try { r = act ? act_(id, act, '텔레그램') : { ok: false, err: '알 수 없는 버튼' }; }
+      catch (e) { r = { ok: false, err: String(e.message || e) }; }
+      log_('버튼', q.data + ' → ' + (r.ok ? '완료' : r.err));
       const label = { approve: '✅ 승인됨', hold: '⏸ 보류됨', done: '✅ SFA 입력완료' }[act];
       tg_('answerCallbackQuery', { callback_query_id: q.id, text: r.ok ? label : r.err });
       if (r.ok) tg_('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id,
         text: q.message.text + '\n\n' + label + ' ' + fmt_(new Date(), 'HH:mm') });
     });
-  } finally { lock.releaseLock(); }
+  } catch (e) { log_('텔레그램_확인 오류', e.stack || e); }
+  finally { lock.releaseLock(); }
 }
 
 // ───────── 5분마다: 반복 알림 · 자동 접수 · 아침/저녁 요약 ─────────
@@ -324,5 +339,6 @@ function 마감_점검() {
       tgSend_((h === 7 ? '🌅 아침' : '🌆 저녁') + ' 미처리 ' + open.length + '건'
         + open.map(o => '\n· [' + o['상태'] + '] ' + o['농장'] + ' ' + o['품목'] + ' ' + o['수량kg'] + 'kg / 마감 ' + fmt_(o['마감시각'], 'M/d HH:mm')).join(''));
     }
-  } finally { lock.releaseLock(); }
+  } catch (e) { log_('마감_점검 오류', e.stack || e); }
+  finally { lock.releaseLock(); }
 }
