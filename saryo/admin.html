@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>사료 주문 승인</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1F4E3D">
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+</head>
+<body>
+<header><h1>사료 주문 승인</h1><span class="sub" id="today"></span></header>
+<main>
+  <section>
+    <button class="mic" id="mic" type="button">🎤 음성 주문</button>
+    <p class="heard" id="heard" hidden></p>
+    <div id="draft" hidden>
+      <div class="grid2">
+        <select id="dFarm"></select>
+        <select id="dDong"></select>
+      </div>
+      <div style="margin-top:8px"><select id="dItem"></select></div>
+      <div class="qty" style="margin-top:8px">
+        <button type="button" data-d="-500">−</button>
+        <input id="dQty" type="number" inputmode="numeric" step="10">
+        <button type="button" data-d="500">+</button>
+      </div>
+      <div class="grid2">
+        <label class="check"><input type="checkbox" id="dMix"> 사료혼합</label>
+        <label class="check"><input type="checkbox" id="dBin"> 빈이동</label>
+      </div>
+      <div style="margin-top:8px"><input type="date" id="dDate"></div>
+      <p class="due" id="dDue"></p>
+      <div class="acts">
+        <button type="button" id="dCancel">취소</button>
+        <button type="button" class="go" id="dGo">승인하고 넣기</button>
+      </div>
+    </div>
+  </section>
+  <div class="tabs"><button type="button" data-t="open" class="on">처리할 것</button><button type="button" data-t="all">전체</button></div>
+  <div id="list"><p class="empty">불러오는 중…</p></div>
+</main>
+<div class="toast" id="toast" hidden></div>
+<script src="common.js"></script>
+<script>
+const key = new URLSearchParams(location.hash.slice(1)).get('k');
+const $ = id => document.getElementById(id);
+let D = null, tab = 'open';
+$('today').textContent = fmtDay(new Date());
+
+async function load() {
+  if (!key) { $('list').innerHTML = '<p class="empty">승인 화면 링크가 올바르지 않습니다</p>'; return; }
+  try {
+    D = await api('admin', { k: key });
+    if (!D.ok) { $('list').innerHTML = '<p class="empty">' + esc(D.err) + '</p>'; return; }
+    renderList();
+  } catch (e) { $('list').innerHTML = '<p class="empty">연결이 안 됩니다</p>'; }
+}
+
+const OPEN = ['접수대기', '보류', '승인'];
+function renderList() {
+  const box = $('list'); box.innerHTML = '';
+  const list = D.orders.filter(o => tab === 'all' || OPEN.includes(o.st));
+  if (!list.length) { box.append(el('p', { className: 'empty' }, tab === 'open' ? '처리할 주문이 없습니다' : '주문이 없습니다')); return; }
+  list.forEach(o => {
+    const c = el('div', { className: 'card' });
+    const top = el('div', { className: 'top' });
+    top.append(el('span', {}, o.farm + (o.dong ? ' ' + o.dong : '') + ' · ' + o.via), el('span', { className: 'st' }, o.st));
+    c.append(top,
+      el('div', { className: 'what' }, o.item + ' ' + Number(o.qty).toLocaleString() + 'kg' + (o.mix ? ' · 혼합' : '') + (o.bin ? ' · 빈이동' : '')),
+      el('div', { className: 'meta' }, '입고 ' + o.date + ' · 마감 ' + o.due.slice(5)));
+    if (o.odd) c.append(el('div', { className: 'odd' }, '⚠️ ' + o.odd));
+    if (o.memo) c.append(el('div', { className: 'odd' }, o.memo));
+    const acts = el('div', { className: 'acts' });
+    const add = (label, act, go) => { const b = el('button', { type: 'button', className: go ? 'go' : '' }, label); b.onclick = () => doAct(o, act, label); acts.append(b); };
+    if (o.st === '접수대기' || o.st === '보류') { add('취소', 'cancel'); if (o.st === '접수대기') add('보류', 'hold'); add('승인', 'approve', 1); }
+    else if (o.st === '승인') { add('취소', 'cancel'); add('SFA 입력완료', 'done', 1); }
+    else if (o.st === 'SFA입력') add('주문현황 확인완료', 'checked', 1);
+    if (acts.children.length) c.append(acts);
+    box.append(c);
+  });
+}
+
+async function doAct(o, act, label) {
+  if (act === 'cancel' && !confirm(o.farm + ' ' + o.item + ' 주문을 취소할까요?')) return;
+  const r = await post({ a: 'act', k: key, id: o.id, act });
+  toast(r.ok ? label + ' 처리했습니다' : r.err);
+  load();
+}
+
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  tab = b.dataset.t; document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b)); renderList();
+});
+
+// ───────── 음성 주문 ─────────
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+$('mic').onclick = () => {
+  if (!SR) { toast('이 브라우저는 음성 인식을 지원하지 않습니다 (크롬에서 열어 주세요)'); return; }
+  if (rec) { rec.stop(); return; }
+  rec = new SR(); rec.lang = 'ko-KR'; rec.interimResults = true; rec.maxAlternatives = 1;
+  let text = '';
+  rec.onresult = e => { text = Array.from(e.results).map(r => r[0].transcript).join(' '); $('heard').hidden = false; $('heard').textContent = '“' + text + '”'; };
+  rec.onend = () => { rec = null; $('mic').classList.remove('rec'); $('mic').textContent = '🎤 음성 주문'; if (text) showDraft(parse(text)); };
+  rec.onerror = e => toast('음성 인식 오류: ' + e.error);
+  rec.start(); $('mic').classList.add('rec'); $('mic').textContent = '● 듣는 중… (누르면 끝)';
+};
+
+const KNUM = { 한: 1, 하나: 1, 일: 1, 두: 2, 둘: 2, 이: 2, 세: 3, 셋: 3, 삼: 3, 네: 4, 넷: 4, 사: 4, 다섯: 5, 오: 5, 여섯: 6, 육: 6, 일곱: 7, 칠: 7, 여덟: 8, 팔: 8, 아홉: 9, 구: 9, 열: 10, 십: 10 };
+function norm(s) { return String(s).toLowerCase().replace(/[\s()·.,]/g, ''); }
+
+// 말한 문장 → 주문 초안 (농장·동·품목·수량·혼합·빈이동·입고일)
+function parse(t) {
+  if (!D) return {};
+  let s = ' ' + t + ' ';
+  s = s.replace(/(일|이|삼|사|오)\s*호/g, (m, k) => KNUM[k] + '호');
+  const n = norm(s);
+  const farm = D.farms.map(f => f.name).filter(f => n.includes(norm(f))).sort((a, b) => b.length - a.length)[0] || '';
+  const F = D.farms.find(f => f.name === farm);
+
+  let qty = 0, m;
+  if ((m = s.match(/(\d+(?:\.\d+)?)\s*(톤|t)/i))) qty = Number(m[1]) * 1000;
+  else if ((m = s.match(/(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|일|이|삼|사|오|육|칠|팔|구|십)\s*톤/))) qty = KNUM[m[1]] * 1000;
+  else if ((m = s.match(/([\d,]+)\s*(kg|키로|킬로)/i))) qty = Number(m[1].replace(/,/g, ''));
+  else if ((m = s.match(/(\d{3,5})/))) qty = Number(m[1]);
+
+  const dm = s.match(/(\d+)\s*동/);
+  const dong = dm ? dm[1] + '동' : '';
+
+  const today = new Date(); let date = null;
+  if (/글피/.test(s)) date = addDays(today, 3); else if (/모레/.test(s)) date = addDays(today, 2);
+  else if (/내일/.test(s)) date = addDays(today, 1); else if (/오늘/.test(s)) date = today;
+  else if ((m = s.match(/([일월화수목금토])요일/))) { const w = WD.indexOf(m[1]); let k = (w - today.getDay() + 7) % 7 || 7; if (/다음\s*주/.test(s) && k < 7) k += 7; date = addDays(today, k); }
+  else if ((m = s.match(/(\d{1,2})\s*일/))) { const d = new Date(today.getFullYear(), today.getMonth(), Number(m[1])); if (d < today) d.setMonth(d.getMonth() + 1); date = d; }
+  if (!date) date = addDays(today, 1);
+
+  const pool = F ? F.items : [];
+  let item = null, best = 0;
+  pool.forEach(it => {
+    const toks = String(it.name).split(/[\s()]+/).filter(Boolean);
+    let sc = 0;
+    toks.forEach(tk => { const a = norm(tk); if (n.includes(a)) sc += 3; else if (a.length > 2 && n.includes(a.slice(0, -1))) sc += 2; else if (a.match(/^\d+호/) && n.includes(a.match(/^\d+호/)[0])) sc += 2; });
+    if (sc > best) { best = sc; item = it; }
+  });
+  if (!item && pool.length) item = pool[0];
+
+  return { farm, dong, item, qty: qty || (item ? item.lastQty : 0), mix: /혼합/.test(s), bin: /빈\s*이동/.test(s), date: ymd(date) };
+}
+
+function fill(sel, opts, val) {
+  sel.innerHTML = ''; opts.forEach(([v, label]) => sel.append(el('option', { value: v, selected: v === val }, label)));
+}
+function showDraft(d) {
+  $('draft').hidden = false;
+  fill($('dFarm'), [['', '농장 선택'], ...D.farms.map(f => [f.name, f.name])], d.farm);
+  refreshFarm(d);
+  $('dQty').value = d.qty || ''; $('dMix').checked = !!d.mix; $('dBin').checked = !!d.bin; $('dDate').value = d.date;
+  updDue();
+}
+function refreshFarm(d) {
+  const F = D.farms.find(f => f.name === $('dFarm').value);
+  fill($('dDong'), [['', '동 없음'], ...(F ? F.dongs : []).map(x => [x, x])], d && d.dong);
+  const items = (F ? F.items : []).map(it => [it.code, it.name + ' (최근 ' + it.lastQty + 'kg)']);
+  const more = D.all.filter(a => !(F ? F.items : []).some(it => it.code === a.code)).map(a => [a.code, a.name]);
+  fill($('dItem'), [...items, ['', '── 전체 품목 ──'], ...more], d && d.item ? d.item.code : (items[0] || [])[0]);
+}
+function updDue() { const v = $('dDate').value; $('dDue').textContent = v ? '마감 ' + fmtDue(deadline(v)) + (deadline(v) < new Date() ? ' (지남)' : '') : ''; }
+$('dFarm').onchange = () => refreshFarm(null);
+$('dDate').onchange = updDue;
+document.querySelectorAll('#draft .qty button').forEach(b => b.onclick = () => { $('dQty').value = Math.max(0, (Number($('dQty').value) || 0) + Number(b.dataset.d)); });
+$('dCancel').onclick = () => { $('draft').hidden = true; $('heard').hidden = true; };
+$('dGo').onclick = async () => {
+  const farm = $('dFarm').value, code = $('dItem').value, qty = Number($('dQty').value), date = $('dDate').value;
+  const opt = $('dItem').selectedOptions[0];
+  if (!farm || !code || !(qty > 0) || !date) { toast('농장·품목·수량·입고일을 확인해 주세요'); return; }
+  const name = (D.all.find(a => a.code === code) || {}).name || opt.textContent.replace(/ \(최근.*$/, '');
+  $('dGo').disabled = true;
+  try {
+    const r = await post({ a: 'order', k: key, voice: true, approve: true, farm, dong: $('dDong').value, item: name, code, qty,
+      mix: $('dMix').checked, bin: $('dBin').checked, date });
+    if (!r.ok) throw new Error(r.err);
+    toast('승인했습니다' + (r.odd ? ' (⚠️ ' + r.odd + ')' : ''));
+    $('draft').hidden = true; $('heard').hidden = true; load();
+  } catch (e) { toast('넣지 못했습니다: ' + e.message); }
+  $('dGo').disabled = false;
+};
+load();
+</script>
+</body>
+</html>

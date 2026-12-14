@@ -8,6 +8,8 @@
 | `index.html` | 루카 후기자돈사 전입출 현황판 (Firebase) | main push → GitHub Pages |
 | `lukapig.html` | 위 현황판의 Claude Artifact 버전 백업 | Artifact 게시 도구로 따로 |
 | `pyesa/` | 폐사 입력 PWA (폰 공유 → 농장·동·두수 → 드라이브·'폐사 기록' 시트) | main push → Pages (`/luka-piglets/pyesa/`) |
+| `saryo/` | 사료 주문 PWA (농장주 `#f=<토큰>`, 승인·음성 `admin.html#k=<키>`) | main push → Pages (`/luka-piglets/saryo/`) |
+| `gas-saryo/` | 사료 주문 서버(별도 Apps Script) — 장부 시트·텔레그램 승인·마감 알림. 비밀값은 스크립트 속성 | `gas-saryo/deploy.sh` |
 | `gas/` | Apps Script 서버(사진 자동분류 + 폐사 앱 백엔드) — clasp | `gas/deploy.sh` |
 | `apps-script/` | 예전 조각 코드 사본(참고용). 실제 코드는 `gas/src/` | — |
 | `build_template.py` | 입력양식.xlsx 생성 (openpyxl) | — |
@@ -17,6 +19,10 @@
 - 새 파일을 추가하면 `sw.js`의 `FILES` 목록에도 넣는다.
 - 화면 기준: 폰 폭 390px, 한국어. 사용법·UI 설명 문구는 넣지 않는다.
 - 서버 주소·키: `#k=<키>` 해시로 전달. **키 값은 코드·커밋·답변에 적지 않는다.**
+
+## 사료 주문(saryo) 수정 규칙
+- `saryo/` 파일을 고치면 `saryo/sw.js`의 `SHELL` 버전 +1.
+- 텔레그램 토큰(TG_TOKEN)·채팅ID·ADMIN_KEY·농장 토큰은 스크립트 속성/장부 시트에만 둔다.
 
 ## Apps Script (clasp)
 - 프로젝트: 사진분류 (Code.gs — 분류실행_, visitFarm_, 폐사 doGet/doPost, 카카오 알림)

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>사료 주문</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1F4E3D">
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+</head>
+<body>
+<header><h1 id="title">사료 주문</h1><span class="sub" id="today"></span></header>
+<main id="main">
+  <p class="empty" id="msg">불러오는 중…</p>
+  <div id="form" hidden>
+    <section>
+      <h2>동</h2>
+      <div class="chips" id="dongs"></div>
+    </section>
+    <section>
+      <h2>품목</h2>
+      <div class="list" id="items"></div>
+    </section>
+    <section>
+      <h2>수량 (kg)</h2>
+      <div class="qty">
+        <button type="button" data-d="-500">−</button>
+        <input id="qty" type="number" inputmode="numeric" step="10" min="0">
+        <button type="button" data-d="500">+</button>
+      </div>
+      <label class="check"><input type="checkbox" id="mix"> 사료혼합</label>
+      <button type="button" class="toggle" id="bin">빈이동 요청</button>
+    </section>
+    <section>
+      <h2>입고희망일</h2>
+      <input type="date" id="date">
+      <p class="due" id="due"></p>
+    </section>
+    <section>
+      <h2>최근 주문</h2>
+      <div id="orders"></div>
+    </section>
+  </div>
+</main>
+<div class="bar" id="bar" hidden><div class="in">
+  <div class="sum" id="sum"></div>
+  <button class="save" id="send" disabled>주문 보내기</button>
+</div></div>
+<div class="toast" id="toast" hidden></div>
+<script src="common.js"></script>
+<script>
+const token = new URLSearchParams(location.hash.slice(1)).get('f');
+const S = { dong: '', item: null, bin: false };
+const $ = id => document.getElementById(id);
+$('today').textContent = fmtDay(new Date());
+
+async function load() {
+  if (!token) { $('msg').textContent = '주문 링크가 올바르지 않습니다'; return; }
+  try {
+    const d = await api('farm', { f: token });
+    if (!d.ok) { $('msg').textContent = d.err; return; }
+    $('title').textContent = d.farm + ' 사료 주문';
+    document.title = d.farm + ' 사료 주문';
+    $('msg').hidden = true; $('form').hidden = false; $('bar').hidden = false;
+    renderDongs(d.dongs); renderItems(d.items); renderOrders(d.orders);
+    if (!$('date').value) $('date').value = ymd(addDays(new Date(), 1));
+    update();
+  } catch (e) { $('msg').textContent = '연결이 안 됩니다. 잠시 후 다시 열어 주세요'; }
+}
+
+function renderDongs(list) {
+  const box = $('dongs'); box.innerHTML = '';
+  ['', ...list].forEach(v => {
+    const b = el('button', { className: 'chip' + (S.dong === v ? ' on' : ''), type: 'button' }, v || '전체');
+    b.onclick = () => { S.dong = v; renderDongs(list); update(); };
+    box.append(b);
+  });
+}
+
+function renderItems(items) {
+  const box = $('items'); box.innerHTML = '';
+  if (!items.length) { box.append(el('p', { className: 'empty' }, '입고 이력이 없습니다. 부장님께 연락해 주세요')); return; }
+  items.forEach(it => {
+    const b = el('button', { className: 'item' + (S.item && S.item.code === it.code ? ' on' : ''), type: 'button' });
+    b.append(el('b', {}, it.name), el('span', {}, '최근 ' + it.lastQty.toLocaleString() + 'kg · ' + it.last.slice(5)));
+    b.onclick = () => { S.item = it; $('qty').value = it.lastQty; renderItems(items); update(); };
+    box.append(b);
+  });
+  if (!S.item) { S.item = items[0]; $('qty').value = items[0].lastQty; renderItems(items); }
+}
+
+function renderOrders(list) {
+  const box = $('orders'); box.innerHTML = '';
+  if (!list.length) { box.append(el('p', { className: 'empty' }, '없음')); return; }
+  const label = { '접수대기': '확인 중', '보류': '확인 중', '승인': '접수 예정', 'SFA입력': '접수 완료', '현황확인완료': '접수 완료', '취소': '취소' };
+  list.forEach(o => {
+    const r = el('div', { className: 'order' });
+    r.append(el('div', {}, o.date.slice(5) + ' 입고 · ' + o.item + ' ' + Number(o.qty).toLocaleString() + 'kg' + (o.dong ? ' · ' + o.dong : '')),
+      el('span', { className: 'st st-' + (label[o.st] || o.st) }, label[o.st] || o.st));
+    box.append(r);
+  });
+}
+
+function update() {
+  const q = Number($('qty').value) || 0;
+  const date = $('date').value;
+  $('due').textContent = date ? '주문 마감 ' + fmtDue(deadline(date)) + (deadline(date) < new Date() ? ' (지남)' : '') : '';
+  $('bin').classList.toggle('on', S.bin);
+  $('bin').textContent = S.bin ? '빈이동 요청됨 ✓' : '빈이동 요청';
+  $('sum').innerHTML = S.item ? '<b>' + q.toLocaleString() + 'kg</b><br>' + esc(S.item.name) : '';
+  $('send').disabled = !(S.item && q > 0 && date);
+}
+
+document.querySelectorAll('.qty button').forEach(b => b.onclick = () => {
+  $('qty').value = Math.max(0, (Number($('qty').value) || 0) + Number(b.dataset.d)); update();
+});
+$('qty').oninput = update; $('date').onchange = update; $('mix').onchange = update;
+$('bin').onclick = () => {
+  if (S.bin) { S.bin = false; update(); return; }
+  if (confirm('빈이동을 요청하시겠습니까?')) { S.bin = true; update(); }
+};
+$('send').onclick = async () => {
+  const q = Number($('qty').value);
+  if (!confirm($('date').value + ' 입고\n' + S.item.name + ' ' + q.toLocaleString() + 'kg' + (S.dong ? ' · ' + S.dong : '') + '\n주문할까요?')) return;
+  $('send').disabled = true;
+  try {
+    const r = await post({ a: 'order', f: token, dong: S.dong, item: S.item.name, code: S.item.code, qty: q,
+      mix: $('mix').checked, bin: S.bin, date: $('date').value });
+    if (!r.ok) throw new Error(r.err);
+    toast('주문을 보냈습니다');
+    S.bin = false; $('mix').checked = false;
+    load();
+  } catch (e) { toast('보내지 못했습니다: ' + e.message); update(); }
+};
+load();
+</script>
+</body>
+</html>

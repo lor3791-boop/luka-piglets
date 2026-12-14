@@ -4,3 +4,5 @@
 gas/src/
 node_modules/
 .env
+# 사료 주문 서버: clasp 프로젝트 연결 파일
+gas-saryo/.clasp.json
