@@ -1,6 +1,6 @@
-// 사료 주문 화면 캐시: 네트워크 우선, 안 되면 캐시 (신호 약한 농장에서도 화면은 열리게)
-const SHELL = 'saryo-shell-v2';
-const FILES = ['./', './index.html', './admin.html', './style.css', './common.js', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+// 사료 주문 화면 캐시: 새 화면을 먼저 받아 보고, 1.2초 안에 안 오면 저장해 둔 화면을 바로 엶(새 화면은 다음에)
+const SHELL = 'saryo-shell-v3';
+const FILES = ['./', './index.html', './admin.html', './voice.html', './style.css', './common.js', './config.js', './icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -12,8 +12,16 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return; // 서버 요청은 건드리지 않음
-  e.respondWith(fetch(e.request)
-    .then(res => { if (res.ok) { const copy = res.clone(); caches.open(SHELL).then(c => c.put(e.request, copy)); } return res; })
-    .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('./index.html'))));
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return; // 주문 서버 요청은 건드리지 않음
+  const net = fetch(e.request).then(async res => {
+    if (res.ok) { const copy = res.clone(); await caches.open(SHELL).then(c => c.put(url.origin + url.pathname, copy)); }
+    return res;
+  });
+  e.waitUntil(net.catch(() => {}));
+  e.respondWith((async () => {
+    const saved = await caches.match(url.origin + url.pathname, { cacheName: SHELL });
+    if (!saved) return net;
+    const slow = new Promise(r => setTimeout(r, 1200, saved));
+    return Promise.race([net.catch(() => saved), slow]);
+  })());
 });
